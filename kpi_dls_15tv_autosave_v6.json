@@ -1,6 +1,6 @@
 {
   "app_version": "v6.0_persistent_split_rx_daily_counsel",
-  "updated_at": "2026-11-30 01:12:57",
+  "updated_at": "2026-11-30 01:12:59",
   "config": {
     "max_score_cap": 100.0,
     "ignore_zero_targets": true,
@@ -525,7 +525,7 @@
       "intervention_success_pct": 95.0,
       "task_quality_pct": 96.0,
       "hsba_t2": 0,
-      "hsba_t3": 12,
+      "hsba_t3": 0,
       "hsba_t4": 9,
       "hsba_t5": 11,
       "hsba_t6": 15,
