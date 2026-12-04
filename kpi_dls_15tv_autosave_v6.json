@@ -1,6 +1,6 @@
 {
   "app_version": "v6.0_persistent_split_rx_daily_counsel",
-  "updated_at": "2026-12-04 07:43:06",
+  "updated_at": "2026-12-04 07:43:09",
   "config": {
     "max_score_cap": 100.0,
     "ignore_zero_targets": true,
@@ -236,7 +236,7 @@
       "consult_t6": 0,
       "dose_t2": 2,
       "dose_t3": 1,
-      "dose_t4": 0,
+      "dose_t4": 1,
       "dose_t5": 0,
       "dose_t6": 0
     },
