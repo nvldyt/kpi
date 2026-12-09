@@ -3,6 +3,8 @@ import io
 import json
 import os
 import sqlite3
+import threading
+import time
 import urllib.error
 import urllib.request
 from datetime import datetime
@@ -17,7 +19,7 @@ st.set_page_config(
 )
 
 # ==============================================================================
-# GIAO DIỆN CSS CHUẨN Y KHOA - HIỂN thị RÕ RÀNG, KHÔNG LỖI FONT ICON
+# GIAO DIỆN CSS CHUẨN Y KHOA - HIỂN THỊ RÕ RÀNG, KHÔNG LỖI FONT ICON
 # ==============================================================================
 st.markdown(
     """
@@ -172,11 +174,24 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
-STATE_VERSION = "v6.0_persistent_split_rx_daily_counsel"
+STATE_VERSION = "v6.2_16members_safe_cloud_sync"
 SQLITE_DB_FILE = "kpi_dls_persistent_v6.db"
 AUTOSAVE_JSON_FILE = "kpi_dls_15tv_autosave_v6.json"
 GITHUB_BACKUP_PATH = "kpi_dls_15tv_autosave_v6.json"
-WEEKDAYS = ["Thứ 2", "Thứ 3", "Thứ 4", "Thứ 5", "Thứ 6"]
+
+INT_FIELDS = {
+    "target_hsba", "target_rx_out", "target_rx_in",
+    "target_counsel_out", "target_consult", "target_dose",
+    "hsba_t2", "hsba_t3", "hsba_t4", "hsba_t5", "hsba_t6",
+    "rx_out_t2", "rx_out_t3", "rx_out_t4", "rx_out_t5", "rx_out_t6",
+    "rx_in_t2", "rx_in_t3", "rx_in_t4", "rx_in_t5", "rx_in_t6",
+    "coun_out_t2", "coun_out_t3", "coun_out_t4", "coun_out_t5", "coun_out_t6",
+    "consult_t2", "consult_t3", "consult_t4", "consult_t5", "consult_t6",
+    "dose_t2", "dose_t3", "dose_t4", "dose_t5", "dose_t6",
+}
+FLOAT_FIELDS = {
+    "doctor_consensus_pct", "intervention_success_pct", "task_quality_pct",
+}
 
 CLINICAL_DEPARTMENTS = [
     "Khoa Khám bệnh 01",
@@ -186,6 +201,7 @@ CLINICAL_DEPARTMENTS = [
     "Khoa Nội Tổng hợp 01",
     "Khoa Sản - Phụ khoa và Khoa Nhi",
     "Khoa Nội Tổng hợp 02",
+    "Khoa YHCT 01",
     "Khoa YHCT 01 và 3 Chuyên khoa",
     "Khoa YHCT 02",
     "Khoa Ngoại Tổng hợp 01 - Chấn thương & PTTK",
@@ -198,68 +214,91 @@ CLINICAL_DEPARTMENTS = [
 ]
 
 DEPARTMENT_DEFAULT_TARGETS = {
-    "Khoa Khám bệnh & Điều trị Ngoại trú": {
+    "Khoa Khám bệnh 01": {
         "hsba": 0, "rx_out": 300, "rx_in": 0, "counsel_out": 150, "consult": 10, "dose": 15
     },
-    "Khoa Hồi sức tích cực - Chống độc (ICU)": {
+    "Khoa Khám bệnh 02": {
+        "hsba": 0, "rx_out": 300, "rx_in": 0, "counsel_out": 150, "consult": 10, "dose": 15
+    },
+    "Khoa Khám bệnh 03": {
+        "hsba": 0, "rx_out": 300, "rx_in": 0, "counsel_out": 150, "consult": 10, "dose": 15
+    },
+    "Khoa Hồi sức tích cực - Chống độc 01": {
         "hsba": 65, "rx_out": 0, "rx_in": 200, "counsel_out": 0, "consult": 25, "dose": 30
     },
-    "Khoa Ngoại Tổng hợp & Chấn thương": {
+    "Khoa Hồi sức tích cực - Chống độc 02": {
+        "hsba": 65, "rx_out": 0, "rx_in": 200, "counsel_out": 0, "consult": 25, "dose": 30
+    },
+    "Khoa Ngoại Tổng hợp 01 - Chấn thương & PTTK": {
         "hsba": 70, "rx_out": 0, "rx_in": 175, "counsel_out": 0, "consult": 15, "dose": 20
     },
-    "Khoa Bệnh nhiệt đới & Truyền nhiễm": {
+    "Khoa Ngoại Tổng hợp 02": {
+        "hsba": 70, "rx_out": 0, "rx_in": 175, "counsel_out": 0, "consult": 15, "dose": 20
+    },
+    "Khoa Nội Tim mạch và Bệnh nhiệt đới": {
         "hsba": 80, "rx_out": 0, "rx_in": 200, "counsel_out": 0, "consult": 25, "dose": 25
     },
     "Khoa Nội tiết - Đái tháo đường": {
         "hsba": 65, "rx_out": 150, "rx_in": 125, "counsel_out": 80, "consult": 15, "dose": 20
     },
-    "Khoa Nội Hô hấp - Tiêu hóa": {
-        "hsba": 75, "rx_out": 50, "rx_in": 175, "counsel_out": 30, "consult": 15, "dose": 20
+    "Khoa Nội Tổng hợp 01": {
+        "hsba": 70, "rx_out": 100, "rx_in": 150, "counsel_out": 50, "consult": 15, "dose": 20
     },
-    "Khoa Nội Tim mạch - Lão học": {
+    "Khoa Nội Tổng hợp 02": {
         "hsba": 70, "rx_out": 150, "rx_in": 150, "counsel_out": 75, "consult": 15, "dose": 20
     },
-    "Khoa Thần kinh - Cơ xương khớp": {
+    "Khoa YHCT 01": {
         "hsba": 65, "rx_out": 50, "rx_in": 150, "counsel_out": 30, "consult": 15, "dose": 20
+    },
+    "Khoa YHCT 01 và 3 Chuyên khoa": {
+        "hsba": 75, "rx_out": 50, "rx_in": 175, "counsel_out": 30, "consult": 15, "dose": 20
+    },
+    "Khoa YHCT 02": {
+        "hsba": 65, "rx_out": 50, "rx_in": 150, "counsel_out": 30, "consult": 15, "dose": 20
+    },
+    "Khoa Nội trú CS3": {
+        "hsba": 75, "rx_out": 50, "rx_in": 175, "counsel_out": 30, "consult": 15, "dose": 20
     },
 }
 
 
 # ==============================================================================
-# DỮ LIỆU GỐC 15 DƯỢC SĨ LÂM SÀNG (KHỞI TẠO SỐ THỰC HIỆN = 0 ĐỂ NHẬP THỰC TẾ)
+# DỮ LIỆU GỐC 16 DƯỢC SĨ LÂM SÀNG
 # ==============================================================================
-def get_default_15_members_records():
+def get_default_members_records():
     raw_members = [
-        ("#01", "Ngô Chí Hiếu", "Khoa Khám bệnh & Điều trị Ngoại trú",
+        ("#01", "Ngô Chí Hiếu", "Khoa Khám bệnh 01",
          "Rà soát đơn ngoại trú; trao đổi bác sĩ lựa chọn thuốc, chỉnh liều, xử lý tương tác; tư vấn người bệnh."),
-        ("#02", "Nguyễn Thị Nhung", "Khoa Hồi sức tích cực - Chống độc (ICU)",
+        ("#02", "Nguyễn Thị Nhung", "Khoa Hồi sức tích cực - Chống độc 01",
          "Hội chẩn sử dụng thuốc; rà soát bệnh án, hiệu chỉnh liều và can thiệp DLS tại khoa HSTC-CĐ, Sản, Nhi 01."),
-        ("#03", "Nguyễn Tuấn Hùng", "Khoa Ngoại Tổng hợp & Chấn thương",
+        ("#03", "Nguyễn Tuấn Hùng", "Khoa Ngoại Tổng hợp 01 - Chấn thương & PTTK",
          "Hội chẩn sử dụng thuốc; rà soát bệnh án, hiệu chỉnh liều và can thiệp DLS tại khoa Ngoại tổng hợp - Chấn thương 01."),
-        ("#04", "Nguyễn Hữu Hồng Đức", "Khoa Khám bệnh & Điều trị Ngoại trú",
+        ("#04", "Nguyễn Hữu Hồng Đức", "Khoa Khám bệnh 01",
          "Rà soát đơn ngoại trú; trao đổi bác sĩ lựa chọn thuốc, chỉnh liều, xử lý tương tác; tư vấn người bệnh."),
-        ("#05", "Nguyễn Khắc Huy", "Khoa Bệnh nhiệt đới & Truyền nhiễm",
+        ("#05", "Nguyễn Khắc Huy", "Khoa Nội Tim mạch và Bệnh nhiệt đới",
          "Hội chẩn sử dụng thuốc; rà soát bệnh án, hiệu chỉnh liều và can thiệp DLS tại khoa Bệnh nhiệt đới, Nội tim mạch."),
         ("#06", "Nguyễn Văn Huy", "Khoa Nội tiết - Đái tháo đường",
          "Hội chẩn sử dụng thuốc; rà soát bệnh án, hiệu chỉnh liều và can thiệp DLS tại khoa Nội tổng hợp 01."),
-        ("#07", "Trịnh Thị Ngọc Lê", "Khoa Nội Hô hấp - Tiêu hóa",
+        ("#07", "Trịnh Thị Ngọc Lê", "Khoa YHCT 01 và 3 Chuyên khoa",
          "Hội chẩn sử dụng thuốc; rà soát bệnh án, hiệu chỉnh liều và can thiệp DLS tại khoa TMH, RHM, Mắt, YHCT 01."),
-        ("#08", "Lê Thị Thúy Hằng", "Khoa Khám bệnh & Điều trị Ngoại trú",
+        ("#08", "Lê Thị Thúy Hằng", "Khoa Khám bệnh 01",
          "Kiểm soát an toàn đơn thuốc ngoại trú, dược lý cơ bản và tư vấn hướng dẫn sử dụng thuốc."),
-        ("#09", "Lê Trần Đạt", "Khoa Hồi sức tích cực - Chống độc (ICU)",
+        ("#09", "Lê Trần Đạt", "Khoa Hồi sức tích cực - Chống độc 02",
          "Hội chẩn sử dụng thuốc; rà soát bệnh án, hiệu chỉnh liều và can thiệp DLS tại khoa HSTC-CĐ 02."),
-        ("#10", "Ngũ Thị Hồng Nhung", "Khoa Nội Tim mạch - Lão học",
+        ("#10", "Ngũ Thị Hồng Nhung", "Khoa Nội Tổng hợp 02",
          "Rà soát đơn ngoại trú, tư vấn người bệnh; Hội chẩn, rà soát bệnh án và chỉnh liều tại khoa Nội tổng hợp 02."),
-        ("#11", "Trịnh Thị Quỳnh Nga", "Khoa Ngoại Tổng hợp & Chấn thương",
+        ("#11", "Trịnh Thị Quỳnh Nga", "Khoa Ngoại Tổng hợp 02",
          "Hội chẩn sử dụng thuốc; rà soát bệnh án, hiệu chỉnh liều và can thiệp DLS tại khoa Ngoại tổng hợp 02, TMH, Mắt, RHM."),
-        ("#12", "Phạm Thị Thùy Ngân", "Khoa Nội Hô hấp - Tiêu hóa",
+        ("#12", "Phạm Thị Thùy Ngân", "Khoa Nội trú CS3",
          "Hội chẩn sử dụng thuốc; rà soát bệnh án, hiệu chỉnh liều và can thiệp DLS tại Cơ sở 03."),
-        ("#13", "Trần Văn Đông", "Khoa Thần kinh - Cơ xương khớp",
+        ("#13", "Trần Văn Đông", "Khoa YHCT 02",
          "Hội chẩn sử dụng thuốc; rà soát bệnh án, hiệu chỉnh liều và can thiệp DLS tại khoa YHCT."),
-        ("#14", "Đậu Đình Hùng Cường", "Khoa Khám bệnh & Điều trị Ngoại trú",
+        ("#14", "Đậu Đình Hùng Cường", "Khoa Khám bệnh 02",
          "Rà soát đơn ngoại trú; trao đổi bác sĩ lựa chọn thuốc, chỉnh liều, xử lý tương tác; tư vấn người bệnh."),
-        ("#15", "Lê Thị Thảo", "Khoa Khám bệnh & Điều trị Ngoại trú",
+        ("#15", "Lê Thị Thảo", "Khoa Khám bệnh 03",
          "Hội chẩn sử dụng thuốc; rà soát bệnh án, duyệt đơn, hiệu chỉnh liều và can thiệp DLS tại Cơ sở 03."),
+        ("#16", "Nguyễn Thu Uyên", "Khoa YHCT 01",
+         "Hội chẩn sử dụng thuốc; rà soát bệnh án, hiệu chỉnh liều và can thiệp DLS tại khoa YHCT 01."),
     ]
 
     records = []
@@ -274,7 +313,6 @@ def get_default_15_members_records():
                 "name": name,
                 "department": dept,
                 "assigned_task": task,
-                # --- CHỈ TIÊU & CHỈ SỐ GIAO Ở MODULE 1 ---
                 "target_hsba": prof["hsba"],
                 "target_rx_out": prof["rx_out"],
                 "target_rx_in": prof["rx_in"],
@@ -284,17 +322,11 @@ def get_default_15_members_records():
                 "doctor_consensus_pct": 95.0,
                 "intervention_success_pct": 95.0,
                 "task_quality_pct": 96.0,
-                # --- M2: HỒ SƠ BỆNH ÁN (T2 - T6) ---
                 "hsba_t2": 0, "hsba_t3": 0, "hsba_t4": 0, "hsba_t5": 0, "hsba_t6": 0,
-                # --- M3: DUYỆT ĐƠN NGOẠI TRÚ (T2 - T6) ---
                 "rx_out_t2": 0, "rx_out_t3": 0, "rx_out_t4": 0, "rx_out_t5": 0, "rx_out_t6": 0,
-                # --- M4: DUYỆT ĐƠN NỘI TRÚ (T2 - T6) ---
                 "rx_in_t2": 0, "rx_in_t3": 0, "rx_in_t4": 0, "rx_in_t5": 0, "rx_in_t6": 0,
-                # --- M5: TƯ VẤN ĐƠN THUỐC NGOẠI TRÚ HẰNG NGÀY (T2 - T6) ---
                 "coun_out_t2": 0, "coun_out_t3": 0, "coun_out_t4": 0, "coun_out_t5": 0, "coun_out_t6": 0,
-                # --- M6: HỘI CHẨN LÂM SÀNG (T2 - T6) ---
                 "consult_t2": 0, "consult_t3": 0, "consult_t4": 0, "consult_t5": 0, "consult_t6": 0,
-                # --- M7: CAN THIỆP CHỈNH LIỀU (T2 - T6) ---
                 "dose_t2": 0, "dose_t3": 0, "dose_t4": 0, "dose_t5": 0, "dose_t6": 0,
             }
         )
@@ -317,91 +349,224 @@ def get_default_config():
     }
 
 
+def sanitize_value(col_name, val, default_val=0):
+    if val is None or (isinstance(val, float) and pd.isna(val)) or pd.isna(val):
+        return default_val
+    if col_name in INT_FIELDS:
+        try:
+            return max(0, int(float(val)))
+        except Exception:
+            return int(default_val)
+    if col_name in FLOAT_FIELDS:
+        try:
+            return max(0.0, float(val))
+        except Exception:
+            return float(default_val)
+    return str(val).strip()
+
+
+def strip_internal_keys(payload):
+    return {k: v for k, v in payload.items() if not str(k).startswith("_")}
+
+
+def normalize_payload(raw_payload):
+    """Chuẩn hóa dữ liệu cũ và tự động ghép thêm nhân sự mới (như #16) nếu bản sao lưu cũ chưa có."""
+    default_records = get_default_members_records()
+    default_rec_map = {r["id"]: r for r in default_records}
+    raw_records = raw_payload.get("records", []) if isinstance(raw_payload, dict) else []
+
+    clean_records = []
+    seen_ids = set()
+    for r in raw_records:
+        if not isinstance(r, dict):
+            continue
+        mid = str(r.get("id", "")).strip()
+        if not mid or mid in seen_ids:
+            continue
+        seen_ids.add(mid)
+        base_r = default_rec_map.get(mid, default_records[0])
+        merged = {}
+        for k, default_v in base_r.items():
+            merged[k] = sanitize_value(k, r.get(k, default_v), default_v)
+        clean_records.append(merged)
+
+    # Tự động bổ sung các mã nhân sự mới có trong danh sách chuẩn nhưng chưa có trong bản lưu cũ
+    for def_rec in default_records:
+        if def_rec["id"] not in seen_ids:
+            clean_records.append(dict(def_rec))
+            seen_ids.add(def_rec["id"])
+
+    if not clean_records:
+        clean_records = default_records
+
+    cfg_default = get_default_config()
+    raw_cfg = raw_payload.get("config", {}) if isinstance(raw_payload, dict) else {}
+    raw_weights = raw_cfg.get("weights", {}) if isinstance(raw_cfg, dict) else {}
+    clean_weights = {
+        wk: int(float(raw_weights.get(wk, wv)))
+        for wk, wv in cfg_default["weights"].items()
+    }
+    clean_cfg = {
+        "max_score_cap": float(raw_cfg.get("max_score_cap", cfg_default["max_score_cap"])),
+        "ignore_zero_targets": bool(raw_cfg.get("ignore_zero_targets", cfg_default["ignore_zero_targets"])),
+        "weights": clean_weights,
+    }
+
+    return {
+        "app_version": str(raw_payload.get("app_version", STATE_VERSION)),
+        "updated_at": str(raw_payload.get("updated_at", datetime.now().strftime("%Y-%m-%d %H:%M:%S"))),
+        "config": clean_cfg,
+        "records": clean_records,
+    }
+
+
 # ==============================================================================
-# ĐỒNG BỘ ĐÁM MÂY GITHUB (CHỐNG RESET KHI STREAMLIT CLOUD NGỦ QUA ĐÊM)
+# KHÓA ĐA LUỒNG & ĐỒNG BỘ ĐÁM MÂY GITHUB AN TOÀN (CHỐNG MẤT DỮ LIỆU / GHI ĐÈ 0)
 # ==============================================================================
+@st.cache_resource
+def get_store_lock():
+    return threading.RLock()
+
+
+STORE_LOCK = get_store_lock()
+
+
 def get_github_credentials():
-    token = os.environ.get("GITHUB_TOKEN", "")
-    repo = os.environ.get("GITHUB_REPO", "")
-    branch = os.environ.get("GITHUB_BRANCH", "main")
-    try:
-        if not token and "GITHUB_TOKEN" in st.secrets:
-            token = st.secrets["GITHUB_TOKEN"]
-        if not repo and "GITHUB_REPO" in st.secrets:
-            repo = st.secrets["GITHUB_REPO"]
-        if "GITHUB_BRANCH" in st.secrets:
-            branch = st.secrets["GITHUB_BRANCH"]
-    except Exception:
-        pass
-    return str(token).strip(), str(repo).strip(), str(branch).strip()
+    def _read_secret(key, default=""):
+        val = os.environ.get(key, "")
+        if val:
+            return str(val).strip()
+        try:
+            if key in st.secrets:
+                return str(st.secrets[key]).strip()
+            if "github" in st.secrets and key in st.secrets["github"]:
+                return str(st.secrets["github"][key]).strip()
+        except Exception:
+            pass
+        return default
+
+    token = _read_secret("GITHUB_TOKEN")
+    repo = _read_secret("GITHUB_REPO")
+    repo = (
+        repo.replace("https://github.com/", "")
+        .replace("http://github.com/", "")
+        .removesuffix(".git")
+        .strip("/")
+    )
+    branch = _read_secret("GITHUB_BRANCH", "main")
+    return token, repo, branch
 
 
-def push_payload_to_github(payload_dict):
-    token, repo, branch = get_github_credentials()
-    if not token or not repo:
-        return False
-    url = f"https://api.github.com/repos/{repo}/contents/{GITHUB_BACKUP_PATH}"
-    headers = {
-        "Authorization": f"token {token}",
-        "Accept": "application/vnd.github.v3+json",
+def _github_headers(token):
+    return {
+        "Authorization": f"Bearer {token}",
+        "Accept": "application/vnd.github+json",
         "User-Agent": "KPI-DLS-Streamlit-App",
     }
-    sha = None
-    try:
-        req_get = urllib.request.Request(f"{url}?ref={branch}", headers=headers, method="GET")
-        with urllib.request.urlopen(req_get, timeout=5) as resp:
-            existing = json.loads(resp.read().decode("utf-8"))
-            sha = existing.get("sha")
-    except Exception:
-        sha = None
-
-    content_bytes = json.dumps(payload_dict, ensure_ascii=False, indent=2).encode("utf-8")
-    body = {
-        "message": f"Auto-save KPI DLS {payload_dict.get('updated_at', '')}",
-        "content": base64.b64encode(content_bytes).decode("utf-8"),
-        "branch": branch,
-    }
-    if sha:
-        body["sha"] = sha
-
-    try:
-        req_put = urllib.request.Request(
-            url,
-            data=json.dumps(body).encode("utf-8"),
-            headers={**headers, "Content-Type": "application/json"},
-            method="PUT",
-        )
-        with urllib.request.urlopen(req_put, timeout=6) as resp:
-            return resp.status in (200, 201)
-    except Exception:
-        return False
 
 
 def pull_payload_from_github():
+    """Trả về (status, data, message): status thuộc ok | not_found | unconfigured | error."""
     token, repo, branch = get_github_credentials()
     if not token or not repo:
-        return None
+        return "unconfigured", None, "Chưa cấu hình GITHUB_TOKEN / GITHUB_REPO trong Secrets"
+
     url = f"https://api.github.com/repos/{repo}/contents/{GITHUB_BACKUP_PATH}?ref={branch}"
-    headers = {
-        "Authorization": f"token {token}",
-        "Accept": "application/vnd.github.v3+json",
-        "User-Agent": "KPI-DLS-Streamlit-App",
-    }
     try:
-        req = urllib.request.Request(url, headers=headers, method="GET")
-        with urllib.request.urlopen(req, timeout=5) as resp:
+        req = urllib.request.Request(url, headers=_github_headers(token), method="GET")
+        with urllib.request.urlopen(req, timeout=15) as resp:
             data = json.loads(resp.read().decode("utf-8"))
             raw_json = base64.b64decode(data["content"]).decode("utf-8")
             parsed = json.loads(raw_json)
-            if "records" in parsed and len(parsed["records"]) > 0:
-                return parsed
-    except Exception:
-        return None
-    return None
+            if isinstance(parsed, dict) and parsed.get("records"):
+                return "ok", parsed, f"Đã tải từ Cloud ({repo}@{branch})"
+            return "error", None, "File sao lưu trên GitHub bị rỗng hoặc sai định dạng"
+    except urllib.error.HTTPError as e:
+        if e.code == 404:
+            return "not_found", None, f"Chưa có file sao lưu trên {repo}@{branch} (sẽ tự tạo khi bạn nhập ô đầu tiên)"
+        if e.code == 401:
+            return "error", None, "Lỗi 401: GITHUB_TOKEN sai hoặc đã hết hạn"
+        if e.code == 403:
+            return "error", None, "Lỗi 403: Token thiếu quyền Contents (Read and write)"
+        return "error", None, f"Lỗi HTTP {e.code} khi đọc dữ liệu từ GitHub"
+    except Exception as e:
+        return "error", None, f"Lỗi mạng khi đọc GitHub: {e}"
+
+
+def push_payload_to_github(payload_dict, max_retries=3):
+    """Đẩy dữ liệu lên GitHub có thử lại khi gặp xung đột 409/422. Trả về (ok, message)."""
+    token, repo, branch = get_github_credentials()
+    if not token or not repo:
+        return False, "Chưa cấu hình GitHub Secrets — dữ liệu chỉ lưu tạm trên máy chủ"
+
+    url = f"https://api.github.com/repos/{repo}/contents/{GITHUB_BACKUP_PATH}"
+    headers = _github_headers(token)
+    clean_payload = strip_internal_keys(payload_dict)
+    content_bytes = json.dumps(clean_payload, ensure_ascii=False, indent=2).encode("utf-8")
+    content_b64 = base64.b64encode(content_bytes).decode("utf-8")
+
+    for attempt in range(max_retries):
+        sha = None
+        try:
+            req_get = urllib.request.Request(f"{url}?ref={branch}", headers=headers, method="GET")
+            with urllib.request.urlopen(req_get, timeout=15) as resp:
+                existing = json.loads(resp.read().decode("utf-8"))
+                sha = existing.get("sha")
+        except urllib.error.HTTPError as e:
+            if e.code == 404:
+                sha = None
+            elif e.code == 401:
+                return False, "Lỗi 401: GITHUB_TOKEN sai hoặc đã hết hạn"
+            elif e.code == 403:
+                return False, "Lỗi 403: Token thiếu quyền Contents (Read and write)"
+            else:
+                return False, f"Lỗi HTTP {e.code} khi kiểm tra phiên bản trên GitHub"
+        except Exception as e:
+            if attempt < max_retries - 1:
+                time.sleep(0.5 * (attempt + 1))
+                continue
+            return False, f"Lỗi mạng khi kiểm tra GitHub: {e}"
+
+        body = {
+            "message": f"Auto-save KPI DLS {clean_payload.get('updated_at', '')}",
+            "content": content_b64,
+            "branch": branch,
+        }
+        if sha:
+            body["sha"] = sha
+
+        try:
+            req_put = urllib.request.Request(
+                url,
+                data=json.dumps(body).encode("utf-8"),
+                headers={**headers, "Content-Type": "application/json"},
+                method="PUT",
+            )
+            with urllib.request.urlopen(req_put, timeout=15) as resp:
+                if resp.status in (200, 201):
+                    return True, f"Đã đồng bộ Cloud lúc {clean_payload.get('updated_at', '')}"
+        except urllib.error.HTTPError as e:
+            if e.code in (409, 422) and attempt < max_retries - 1:
+                time.sleep(0.5 * (attempt + 1))
+                continue
+            if e.code == 401:
+                return False, "Lỗi 401: GITHUB_TOKEN sai hoặc hết hạn"
+            if e.code == 403:
+                return False, "Lỗi 403: Token thiếu quyền ghi Contents (Read and write)"
+            if e.code == 404:
+                return False, f"Lỗi 404: Không tìm thấy repo '{repo}' hoặc nhánh '{branch}'"
+            return False, f"Lỗi HTTP {e.code} khi ghi GitHub"
+        except Exception as e:
+            if attempt < max_retries - 1:
+                time.sleep(0.5 * (attempt + 1))
+                continue
+            return False, f"Lỗi mạng khi ghi GitHub: {e}"
+
+    return False, "Lỗi 409: Quá nhiều người lưu cùng giây, hãy bấm nút Đẩy Cloud"
 
 
 # ==============================================================================
-# CƠ SỞ DỮ LIỆU DÙNG CHUNG TOÀN SERVER (SQLITE WAL + SHARED MEMORY)
+# CƠ SỞ DỮ LIỆU NỘI BỘ (SQLITE WAL + JSON) & BỘ NHỚ DÙNG CHUNG
 # ==============================================================================
 def init_sqlite_db():
     conn = sqlite3.connect(SQLITE_DB_FILE, timeout=15, check_same_thread=False)
@@ -419,9 +584,8 @@ def init_sqlite_db():
     conn.close()
 
 
-def read_payload_from_disk_or_cloud():
+def read_local_only():
     init_sqlite_db()
-    # 1. Đọc từ SQLite nội bộ trước
     try:
         conn = sqlite3.connect(SQLITE_DB_FILE, timeout=15, check_same_thread=False)
         cur = conn.cursor()
@@ -430,35 +594,25 @@ def read_payload_from_disk_or_cloud():
         conn.close()
         if row and row[0]:
             data = json.loads(row[0])
-            if "records" in data and len(data["records"]) > 0:
+            if isinstance(data, dict) and data.get("records"):
                 return data
     except Exception:
         pass
 
-    # 2. Đọc từ file JSON nội bộ
     if os.path.exists(AUTOSAVE_JSON_FILE):
         try:
             with open(AUTOSAVE_JSON_FILE, "r", encoding="utf-8") as f:
                 data = json.load(f)
-            if "records" in data and len(data["records"]) > 0:
+            if isinstance(data, dict) and data.get("records"):
                 return data
         except Exception:
             pass
-
-    # 3. Đọc từ GitHub Cloud nếu container vừa khởi động lại sau khi ngủ qua đêm
-    cloud_data = pull_payload_from_github()
-    if cloud_data is not None:
-        write_payload_to_disk_and_cloud(cloud_data, sync_cloud=False)
-        return cloud_data
-
     return None
 
 
-def write_payload_to_disk_and_cloud(payload, sync_cloud=True):
-    payload["updated_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    json_str = json.dumps(payload, ensure_ascii=False, indent=2)
-
-    # 1. Ghi vào SQLite (An toàn đa luồng)
+def write_local_only(payload):
+    clean_payload = strip_internal_keys(payload)
+    json_str = json.dumps(clean_payload, ensure_ascii=False, indent=2)
     try:
         init_sqlite_db()
         conn = sqlite3.connect(SQLITE_DB_FILE, timeout=15, check_same_thread=False)
@@ -470,48 +624,73 @@ def write_payload_to_disk_and_cloud(payload, sync_cloud=True):
                 payload_json = excluded.payload_json,
                 updated_at = excluded.updated_at
             """,
-            (json_str, payload["updated_at"]),
+            (json_str, clean_payload["updated_at"]),
         )
         conn.commit()
         conn.close()
     except Exception:
         pass
 
-    # 2. Ghi song song ra file JSON
     try:
         with open(AUTOSAVE_JSON_FILE, "w", encoding="utf-8") as f:
             f.write(json_str)
     except Exception:
         pass
 
-    # 3. Đồng bộ lên GitHub nếu có cấu hình Token
-    if sync_cloud:
-        push_payload_to_github(payload)
+
+def write_payload_to_disk_and_cloud(payload, sync_cloud=True):
+    with STORE_LOCK:
+        payload["updated_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        write_local_only(payload)
+        if sync_cloud:
+            ok, msg = push_payload_to_github(payload)
+            payload["_sync_status"] = "ok" if ok else "error"
+            payload["_sync_msg"] = msg
+            return ok
+        return True
 
 
 @st.cache_resource
 def get_shared_server_store():
-    """Bộ nhớ chung cho tất cả các máy truy cập cùng lúc, không bao giờ bị tab cũ ghi đè tab mới."""
-    existing = read_payload_from_disk_or_cloud()
-    if existing is not None:
-        default_rec_map = {r["id"]: r for r in get_default_15_members_records()}
-        for r in existing["records"]:
-            base_r = default_rec_map.get(r["id"], {})
-            for k, v in base_r.items():
-                if k not in r or pd.isna(r[k]):
-                    r[k] = v
-        if "config" not in existing:
-            existing["config"] = get_default_config()
-        return existing
+    """Khởi tạo bộ nhớ chung: ưu tiên tải từ GitHub, tự bù nhân sự mới, TUYỆT ĐỐI không đẩy bản 0 đè lên Cloud."""
+    with STORE_LOCK:
+        gh_status, cloud_data, gh_msg = pull_payload_from_github()
 
-    initial_payload = {
-        "app_version": STATE_VERSION,
-        "updated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-        "config": get_default_config(),
-        "records": get_default_15_members_records(),
-    }
-    write_payload_to_disk_and_cloud(initial_payload, sync_cloud=True)
-    return initial_payload
+        if gh_status == "ok" and cloud_data is not None:
+            orig_count = len(cloud_data.get("records", []))
+            payload = normalize_payload(cloud_data)
+            payload["_sync_status"] = "ok"
+            payload["_sync_msg"] = f"Đã tải từ Cloud ({payload['updated_at']})"
+            write_local_only(payload)
+            # Nếu bản Cloud cũ thiếu nhân sự mới (#16) thì tự đồng bộ lại bản đã bổ sung đủ 16 người
+            if len(payload["records"]) > orig_count:
+                write_payload_to_disk_and_cloud(payload, sync_cloud=True)
+            return payload
+
+        local_data = read_local_only()
+        if local_data is not None:
+            payload = normalize_payload(local_data)
+            payload["_sync_status"] = "error" if gh_status == "error" else "local_only"
+            payload["_sync_msg"] = gh_msg
+            return payload
+
+        initial_payload = {
+            "app_version": STATE_VERSION,
+            "updated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+            "config": get_default_config(),
+            "records": get_default_members_records(),
+        }
+        write_local_only(initial_payload)
+        if gh_status == "not_found":
+            initial_payload["_sync_status"] = "ready"
+            initial_payload["_sync_msg"] = gh_msg
+        elif gh_status == "error":
+            initial_payload["_sync_status"] = "error"
+            initial_payload["_sync_msg"] = gh_msg
+        else:
+            initial_payload["_sync_status"] = "local_only"
+            initial_payload["_sync_msg"] = gh_msg
+        return initial_payload
 
 
 SHARED_STORE = get_shared_server_store()
@@ -521,7 +700,7 @@ if "editor_ver" not in st.session_state:
 
 
 # ==============================================================================
-# CẬP NHẬT TỪNG Ô NGUYÊN TỬ (ATOMIC CELL UPDATE) - NHẬP SỐ LÀ TỰ LƯU NGAY
+# CẬP NHẬT TỪNG Ô NGUYÊN TỬ (ATOMIC CELL UPDATE) CÓ KHÓA ĐA LUỒNG
 # ==============================================================================
 def make_atomic_callback(editor_key_prefix, id_list_key, int_cols=None, float_cols=None):
     int_cols = set(int_cols or [])
@@ -535,27 +714,28 @@ def make_atomic_callback(editor_key_prefix, id_list_key, int_cols=None, float_co
         if not edited_rows:
             return
 
-        rec_map = {r["id"]: r for r in SHARED_STORE["records"]}
-        changed_any = False
+        with STORE_LOCK:
+            rec_map = {r["id"]: r for r in SHARED_STORE["records"]}
+            changed_any = False
 
-        for r_idx_str, col_changes in edited_rows.items():
-            r_idx = int(r_idx_str)
-            if r_idx < len(view_ids):
-                mid = view_ids[r_idx]
-                target_rec = rec_map.get(mid)
-                if target_rec is not None:
-                    for col_name, new_val in col_changes.items():
-                        if col_name in int_cols:
-                            clean_val = max(0, int(float(new_val))) if new_val is not None else 0
-                        elif col_name in float_cols:
-                            clean_val = max(0.0, float(new_val)) if new_val is not None else 0.0
-                        else:
-                            clean_val = str(new_val).strip() if new_val is not None else ""
-                        target_rec[col_name] = clean_val
-                        changed_any = True
+            for r_idx_str, col_changes in edited_rows.items():
+                r_idx = int(r_idx_str)
+                if r_idx < len(view_ids):
+                    mid = view_ids[r_idx]
+                    target_rec = rec_map.get(mid)
+                    if target_rec is not None:
+                        for col_name, new_val in col_changes.items():
+                            if col_name in int_cols:
+                                clean_val = max(0, int(float(new_val))) if new_val is not None else 0
+                            elif col_name in float_cols:
+                                clean_val = max(0.0, float(new_val)) if new_val is not None else 0.0
+                            else:
+                                clean_val = str(new_val).strip() if new_val is not None else ""
+                            target_rec[col_name] = clean_val
+                            changed_any = True
 
-        if changed_any:
-            write_payload_to_disk_and_cloud(SHARED_STORE, sync_cloud=True)
+            if changed_any:
+                write_payload_to_disk_and_cloud(SHARED_STORE, sync_cloud=True)
 
     return _callback
 
@@ -563,6 +743,16 @@ def make_atomic_callback(editor_key_prefix, id_list_key, int_cols=None, float_co
 # ==============================================================================
 # HÀM TÍNH ĐIỂM CHI TIẾT CHO TỪNG MODULE (M1 -> M8)
 # ==============================================================================
+def safe_mean(series):
+    valid = series.dropna()
+    return float(valid.mean()) if not valid.empty else 0.0
+
+
+def safe_module_mean(df_view, score_col, target_col):
+    active = df_view[df_view[target_col] > 0][score_col].dropna()
+    return float(active.mean()) if not active.empty else 0.0
+
+
 def compute_all_kpi_dataframes(records, config):
     df = pd.DataFrame(records).copy()
     max_cap = float(config.get("max_score_cap", 100.0))
@@ -573,14 +763,14 @@ def compute_all_kpi_dataframes(records, config):
         pct_list, score_list = [], []
         for d, t in zip(done_series, target_series):
             if t <= 0:
-                pct = 100.0 if d == 0 else min(max_cap, 100.0)
-                sc = 100.0
+                pct = 0.0 if d == 0 else 100.0
+                sc = None if d == 0 else min(max_cap, 100.0)
             else:
                 pct = round((d / t) * 100.0, 1)
                 sc = round(min(max_cap, max(0.0, pct)), 1)
             pct_list.append(pct)
             score_list.append(sc)
-        return pd.Series(pct_list), pd.Series(score_list)
+        return pd.Series(pct_list, dtype="float64"), pd.Series(score_list, dtype="float64")
 
     # --- M2: HỒ SƠ BỆNH ÁN ---
     hsba_days = ["hsba_t2", "hsba_t3", "hsba_t4", "hsba_t5", "hsba_t6"]
@@ -607,7 +797,6 @@ def compute_all_kpi_dataframes(records, config):
     df["pct_counsel_out"], df["score_m5_counsel"] = calc_simple_qty_score(
         df["done_counsel_out"], df["target_counsel_out"]
     )
-    # Tỷ lệ % đơn ngoại trú được tư vấn so với số đơn ngoại trú đã duyệt
     df["rate_counsel_vs_rx_out"] = df.apply(
         lambda r: round(min(100.0, (r["done_counsel_out"] / r["done_rx_out"]) * 100.0), 1)
         if r["done_rx_out"] > 0
@@ -623,7 +812,7 @@ def compute_all_kpi_dataframes(records, config):
     def calc_m6(row):
         t, d, cons = row["target_consult"], row["done_consult"], row["doctor_consensus_pct"]
         if t <= 0:
-            return pd.Series([100.0, 100.0])
+            return pd.Series([0.0, None] if d <= 0 else [100.0, min(max_cap, 100.0)])
         if d <= 0:
             return pd.Series([0.0, 0.0])
         qty_pct = round((d / t) * 100.0, 1)
@@ -640,7 +829,7 @@ def compute_all_kpi_dataframes(records, config):
     def calc_m7(row):
         t, d, succ = row["target_dose"], row["done_dose"], row["intervention_success_pct"]
         if t <= 0:
-            return pd.Series([100.0, 100.0])
+            return pd.Series([0.0, None] if d <= 0 else [100.0, min(max_cap, 100.0)])
         if d <= 0:
             return pd.Series([0.0, 0.0])
         qty_pct = round((d / t) * 100.0, 1)
@@ -665,10 +854,10 @@ def compute_all_kpi_dataframes(records, config):
         for sc, w, target_val, done_val in components:
             if w <= 0:
                 continue
-            # Nếu bật chế độ công bằng: chỉ tiêu nào = 0 (không phân công) và thực hiện = 0 thì không tính vào mẫu số
             if ignore_zero and target_val <= 0 and done_val <= 0:
                 continue
-            weighted_sum += sc * w
+            score_num = 100.0 if pd.isna(sc) else float(sc)
+            weighted_sum += score_num * w
             active_weight += w
 
         if active_weight <= 0:
@@ -677,23 +866,28 @@ def compute_all_kpi_dataframes(records, config):
 
     df["kpi_total"] = df.apply(calc_total_kpi, axis=1)
 
-    def rank_kpi(val):
+    def rank_kpi(row):
+        total_done = (
+            row["done_hsba"] + row["done_rx_out"] + row["done_rx_in"]
+            + row["done_counsel_out"] + row["done_consult"] + row["done_dose"]
+        )
+        val = row["kpi_total"]
+        if total_done <= 0:
+            return "Chưa nhập (—)"
         if val >= 95.0:
             return "Xuất sắc (A+)"
         elif val >= 90.0:
             return "Tốt (A)"
         elif val >= 80.0:
             return "Đạt chuẩn (B)"
-        elif val > 0:
-            return "Cần cải thiện (C)"
-        return "Chưa nhập (—)"
+        return "Cần cải thiện (C)"
 
-    df["kpi_rank"] = df["kpi_total"].apply(rank_kpi)
+    df["kpi_rank"] = df.apply(rank_kpi, axis=1)
     return df
 
 
 # ==============================================================================
-# XUẤT / NHẬP FILE EXCEL 8 SHEET ĐẦY ĐỦ
+# XUẤT / NHẬP FILE EXCEL 8 SHEET AN TOÀN KIỂU DỮ LIỆU
 # ==============================================================================
 def export_all_to_excel_bytes(df_calc):
     output = io.BytesIO()
@@ -756,51 +950,85 @@ def export_all_to_excel_bytes(df_calc):
 
 def import_records_from_excel(uploaded_file):
     sheets = pd.read_excel(uploaded_file, sheet_name=None)
-    if "DuLieuGoc_Full" in sheets:
-        df_full = sheets["DuLieuGoc_Full"]
-        SHARED_STORE["records"] = df_full.to_dict(orient="records")
-        write_payload_to_disk_and_cloud(SHARED_STORE, sync_cloud=True)
-        return True
+    with STORE_LOCK:
+        if "DuLieuGoc_Full" in sheets:
+            df_full = sheets["DuLieuGoc_Full"]
+            normalized = normalize_payload({"records": df_full.to_dict(orient="records"), "config": SHARED_STORE["config"]})
+            SHARED_STORE["records"] = normalized["records"]
+            write_payload_to_disk_and_cloud(SHARED_STORE, sync_cloud=True)
+            return True
 
-    rec_map = {r["id"]: r for r in SHARED_STORE["records"]}
-    sheet_mappings = [
-        ("M1_GiaoChiTieu", ["name", "department", "assigned_task", "target_hsba", "target_rx_out", "target_rx_in", "target_counsel_out", "target_consult", "target_dose", "doctor_consensus_pct", "intervention_success_pct", "task_quality_pct"]),
-        ("M2_BenhAn", ["target_hsba", "hsba_t2", "hsba_t3", "hsba_t4", "hsba_t5", "hsba_t6"]),
-        ("M3_DuyetDon_NgoaiTru", ["target_rx_out", "rx_out_t2", "rx_out_t3", "rx_out_t4", "rx_out_t5", "rx_out_t6"]),
-        ("M4_DuyetDon_NoiTru", ["target_rx_in", "rx_in_t2", "rx_in_t3", "rx_in_t4", "rx_in_t5", "rx_in_t6"]),
-        ("M5_TuVan_NgoaiTru", ["target_counsel_out", "coun_out_t2", "coun_out_t3", "coun_out_t4", "coun_out_t5", "coun_out_t6"]),
-        ("M6_HoiChan", ["target_consult", "consult_t2", "consult_t3", "consult_t4", "consult_t5", "consult_t6", "doctor_consensus_pct"]),
-        ("M7_ChinhLieu", ["target_dose", "dose_t2", "dose_t3", "dose_t4", "dose_t5", "dose_t6", "intervention_success_pct"]),
-    ]
-    updated = False
-    for s_name, cols in sheet_mappings:
-        if s_name in sheets:
-            df_s = sheets[s_name]
-            for _, row in df_s.iterrows():
-                mid = str(row.get("id", "")).strip()
-                if mid in rec_map:
-                    for c in cols:
-                        if c in df_s.columns and pd.notna(row[c]):
-                            rec_map[mid][c] = row[c]
-                    updated = True
-    if updated:
-        write_payload_to_disk_and_cloud(SHARED_STORE, sync_cloud=True)
-    return updated
+        rec_map = {r["id"]: r for r in SHARED_STORE["records"]}
+        sheet_mappings = [
+            ("M1_GiaoChiTieu", ["name", "department", "assigned_task", "target_hsba", "target_rx_out", "target_rx_in", "target_counsel_out", "target_consult", "target_dose", "doctor_consensus_pct", "intervention_success_pct", "task_quality_pct"]),
+            ("M2_BenhAn", ["target_hsba", "hsba_t2", "hsba_t3", "hsba_t4", "hsba_t5", "hsba_t6"]),
+            ("M3_DuyetDon_NgoaiTru", ["target_rx_out", "rx_out_t2", "rx_out_t3", "rx_out_t4", "rx_out_t5", "rx_out_t6"]),
+            ("M4_DuyetDon_NoiTru", ["target_rx_in", "rx_in_t2", "rx_in_t3", "rx_in_t4", "rx_in_t5", "rx_in_t6"]),
+            ("M5_TuVan_NgoaiTru", ["target_counsel_out", "coun_out_t2", "coun_out_t3", "coun_out_t4", "coun_out_t5", "coun_out_t6"]),
+            ("M6_HoiChan", ["target_consult", "consult_t2", "consult_t3", "consult_t4", "consult_t5", "consult_t6", "doctor_consensus_pct"]),
+            ("M7_ChinhLieu", ["target_dose", "dose_t2", "dose_t3", "dose_t4", "dose_t5", "dose_t6", "intervention_success_pct"]),
+        ]
+        updated = False
+        for s_name, cols in sheet_mappings:
+            if s_name in sheets:
+                df_s = sheets[s_name]
+                for _, row in df_s.iterrows():
+                    mid = str(row.get("id", "")).strip()
+                    if mid in rec_map:
+                        for c in cols:
+                            if c in df_s.columns and pd.notna(row[c]):
+                                rec_map[mid][c] = sanitize_value(c, row[c], rec_map[mid].get(c, 0))
+                        updated = True
+        if updated:
+            write_payload_to_disk_and_cloud(SHARED_STORE, sync_cloud=True)
+        return updated
 
 
 # ==============================================================================
-# THANH BÊN (SIDEBAR): CẤU HÌNH TRỌNG SỐ, LỌC KHOA & SAO LƯU AN TOÀN
+# THANH BÊN (SIDEBAR): TRẠNG THÁI CLOUD THẬT, TRỌNG SỐ, LỌC KHOA & SAO LƯU
 # ==============================================================================
 cfg = SHARED_STORE["config"]
-gh_token, gh_repo, _ = get_github_credentials()
+gh_token, gh_repo, gh_branch = get_github_credentials()
 
 with st.sidebar:
     st.markdown("## 🏥 QUẢN TRỊ KPI DƯỢC LÂM SÀNG")
-    st.success(f"🟢 Tự động lưu: **{SHARED_STORE.get('updated_at', 'Vừa xong')}**")
-    if gh_token and gh_repo:
-        st.caption(f"☁️ Đồng bộ Cloud GitHub: **Đang bật ({gh_repo})**")
+    sync_status = SHARED_STORE.get("_sync_status", "local_only")
+    sync_msg = SHARED_STORE.get("_sync_msg", "")
+
+    if sync_status == "ok":
+        st.success(f"☁️ Đã lưu Cloud ({gh_repo})")
+        st.caption(sync_msg)
+    elif sync_status == "ready":
+        st.info(f"☁️ Cloud sẵn sàng ({gh_repo}@{gh_branch})")
+        st.caption(sync_msg)
+    elif sync_status == "error":
+        st.error("⚠️ LỖI ĐỒNG BỘ CLOUD — Dữ liệu chưa lên GitHub!")
+        st.caption(sync_msg)
     else:
-        st.caption("💾 Chế độ lưu: **SQLite + JSON Máy chủ**")
+        st.warning("⚠️ CHƯA BẬT CLOUD — Dữ liệu sẽ mất khi web ngủ!")
+        st.caption(sync_msg)
+
+    col_s1, col_s2 = st.columns(2)
+    with col_s1:
+        if st.button("☁️ Đẩy Cloud", width="stretch"):
+            write_payload_to_disk_and_cloud(SHARED_STORE, sync_cloud=True)
+            st.rerun()
+    with col_s2:
+        if st.button("🔄 Tải Cloud", width="stretch"):
+            gh_st, c_data, gh_m = pull_payload_from_github()
+            if gh_st == "ok" and c_data is not None:
+                with STORE_LOCK:
+                    fresh = normalize_payload(c_data)
+                    SHARED_STORE["records"] = fresh["records"]
+                    SHARED_STORE["config"] = fresh["config"]
+                    SHARED_STORE["updated_at"] = fresh["updated_at"]
+                    SHARED_STORE["_sync_status"] = "ok"
+                    SHARED_STORE["_sync_msg"] = f"Đã tải lại từ Cloud ({fresh['updated_at']})"
+                    write_local_only(SHARED_STORE)
+                st.session_state.editor_ver += 1
+                st.rerun()
+            else:
+                st.error(gh_m)
 
     all_depts_in_use = sorted(list({r["department"] for r in SHARED_STORE["records"]}))
     selected_depts = st.multiselect(
@@ -846,18 +1074,17 @@ with st.sidebar:
         or ignore_zero_targets != cfg.get("ignore_zero_targets")
         or max_score_cap != cfg.get("max_score_cap")
     ):
-        cfg["weights"] = new_weights
-        cfg["ignore_zero_targets"] = ignore_zero_targets
-        cfg["max_score_cap"] = max_score_cap
-        write_payload_to_disk_and_cloud(SHARED_STORE, sync_cloud=True)
+        with STORE_LOCK:
+            cfg["weights"] = new_weights
+            cfg["ignore_zero_targets"] = ignore_zero_targets
+            cfg["max_score_cap"] = max_score_cap
+            write_payload_to_disk_and_cloud(SHARED_STORE, sync_cloud=True)
 
     st.caption(f"Tổng trọng số cấu hình: **{sum(new_weights.values())}%**")
 
 
-# Tính toán dữ liệu tức thì
 df_all = compute_all_kpi_dataframes(SHARED_STORE["records"], SHARED_STORE["config"])
 df_filtered = df_all[df_all["department"].isin(selected_depts)].copy()
-filtered_ids = set(df_filtered["id"].tolist())
 
 with st.sidebar:
     st.markdown("### 📊 Sao lưu & Nạp Dữ liệu")
@@ -868,32 +1095,33 @@ with st.sidebar:
             data=excel_bytes,
             file_name=f"KPI_To_DLS_{datetime.now().strftime('%Y%m%d')}.xlsx",
             mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-            use_container_width=True,
+            width="stretch",
             type="primary",
         )
     st.download_button(
         label="⬇️ Tải File Sao lưu Dự phòng (.json)",
-        data=json.dumps(SHARED_STORE, ensure_ascii=False, indent=2),
+        data=json.dumps(strip_internal_keys(SHARED_STORE), ensure_ascii=False, indent=2),
         file_name=f"KPI_To_DLS_Backup_{datetime.now().strftime('%Y%m%d')}.json",
         mime="application/json",
-        use_container_width=True,
+        width="stretch",
     )
 
     uploaded_file = st.file_uploader("⬆️ Khôi phục từ Excel (.xlsx) / (.json)", type=["xlsx", "json"])
     if uploaded_file is not None:
-        if st.button("✅ Xác nhận Nạp Dữ liệu", type="primary", use_container_width=True):
+        if st.button("✅ Xác nhận Nạp Dữ liệu", type="primary", width="stretch"):
             try:
                 if uploaded_file.name.lower().endswith(".xlsx"):
                     import_records_from_excel(uploaded_file)
                 else:
                     loaded = json.load(uploaded_file)
-                    if "records" in loaded:
-                        SHARED_STORE["records"] = loaded["records"]
-                        if "config" in loaded:
-                            SHARED_STORE["config"] = loaded["config"]
-                        write_payload_to_disk_and_cloud(SHARED_STORE, sync_cloud=True)
+                    if isinstance(loaded, dict) and loaded.get("records"):
+                        with STORE_LOCK:
+                            fresh = normalize_payload(loaded)
+                            SHARED_STORE["records"] = fresh["records"]
+                            SHARED_STORE["config"] = fresh["config"]
+                            write_payload_to_disk_and_cloud(SHARED_STORE, sync_cloud=True)
                 st.session_state.editor_ver += 1
-                st.success("Đã nạp và lưu dữ liệu thành công!")
+                st.success("Đã nạp và đồng bộ dữ liệu thành công!")
                 st.rerun()
             except Exception as e:
                 st.error(f"Lỗi nạp file: {e}")
@@ -904,14 +1132,15 @@ with st.sidebar:
         if st.button(
             "🧹 Đặt số Thứ 2–Thứ 6 về 0 (Giữ nguyên Chỉ tiêu M1)",
             disabled=not confirm_unlock,
-            use_container_width=True,
+            width="stretch",
         ):
             day_prefixes = ["hsba_t", "rx_out_t", "rx_in_t", "coun_out_t", "consult_t", "dose_t"]
-            for r in SHARED_STORE["records"]:
-                for p in day_prefixes:
-                    for d_idx in ["2", "3", "4", "5", "6"]:
-                        r[f"{p}{d_idx}"] = 0
-            write_payload_to_disk_and_cloud(SHARED_STORE, sync_cloud=True)
+            with STORE_LOCK:
+                for r in SHARED_STORE["records"]:
+                    for p in day_prefixes:
+                        for d_idx in ["2", "3", "4", "5", "6"]:
+                            r[f"{p}{d_idx}"] = 0
+                write_payload_to_disk_and_cloud(SHARED_STORE, sync_cloud=True)
             st.session_state.editor_ver += 1
             st.success("Đã đặt số thực hiện Thứ 2–Thứ 6 về 0 cho tuần mới!")
             st.rerun()
@@ -925,7 +1154,7 @@ st.markdown(
     <div class="dls-header">
         <div>
             <div class="dls-header-title">🏥 HỆ THỐNG QUẢN TRỊ & CHẤM ĐIỂM KPI — TỔ DƯỢC LÂM SÀNG</div>
-            <div class="dls-header-sub">Nhập số trực tiếp trên bảng • Nhấn Enter hoặc chuyển ô là tự động lưu vĩnh viễn • Không tự xóa qua ngày</div>
+            <div class="dls-header-sub">Nhập số trực tiếp trên bảng • Nhấn Enter hoặc chuyển ô là tự động đồng bộ Cloud • Bảo vệ chống ghi đè</div>
         </div>
         <div class="dls-badge">👥 {len(SHARED_STORE["records"])} Dược sĩ Lâm sàng</div>
     </div>
@@ -938,42 +1167,42 @@ with c1:
     st.metric(
         "📁 M2: Bệnh án",
         f"{int(df_filtered['done_hsba'].sum()):,}/{int(df_filtered['target_hsba'].sum()):,}",
-        f"TB: {df_filtered['score_m2_hsba'].mean():.1f} đ",
+        f"TB: {safe_module_mean(df_filtered, 'score_m2_hsba', 'target_hsba'):.1f} đ",
     )
 with c2:
     st.metric(
         "💊 M3: Đơn Ngoại",
         f"{int(df_filtered['done_rx_out'].sum()):,}/{int(df_filtered['target_rx_out'].sum()):,}",
-        f"TB: {df_filtered['score_m3_rx_out'].mean():.1f} đ",
+        f"TB: {safe_module_mean(df_filtered, 'score_m3_rx_out', 'target_rx_out'):.1f} đ",
     )
 with c3:
     st.metric(
         "🏥 M4: Đơn Nội",
         f"{int(df_filtered['done_rx_in'].sum()):,}/{int(df_filtered['target_rx_in'].sum()):,}",
-        f"TB: {df_filtered['score_m4_rx_in'].mean():.1f} đ",
+        f"TB: {safe_module_mean(df_filtered, 'score_m4_rx_in', 'target_rx_in'):.1f} đ",
     )
 with c4:
     st.metric(
         "🗣️ M5: TV Ngoại",
         f"{int(df_filtered['done_counsel_out'].sum()):,}/{int(df_filtered['target_counsel_out'].sum()):,}",
-        f"TB: {df_filtered['score_m5_counsel'].mean():.1f} đ",
+        f"TB: {safe_module_mean(df_filtered, 'score_m5_counsel', 'target_counsel_out'):.1f} đ",
     )
 with c5:
     st.metric(
         "🩺 M6: Hội chẩn",
         f"{int(df_filtered['done_consult'].sum()):,}/{int(df_filtered['target_consult'].sum()):,}",
-        f"TB: {df_filtered['score_m6_consult'].mean():.1f} đ",
+        f"TB: {safe_module_mean(df_filtered, 'score_m6_consult', 'target_consult'):.1f} đ",
     )
 with c6:
     st.metric(
         "⚖️ M7: Chỉnh liều",
         f"{int(df_filtered['done_dose'].sum()):,}/{int(df_filtered['target_dose'].sum()):,}",
-        f"TB: {df_filtered['score_m7_dose'].mean():.1f} đ",
+        f"TB: {safe_module_mean(df_filtered, 'score_m7_dose', 'target_dose'):.1f} đ",
     )
 with c7:
     st.metric(
         "🏆 M8: KPI Tổ",
-        f"{df_filtered['kpi_total'].mean():.1f} đ",
+        f"{safe_mean(df_filtered['kpi_total']):.1f} đ",
         f"{int((df_filtered['kpi_rank'] == 'Xuất sắc (A+)').sum())}/{len(df_filtered)} đạt A+",
     )
 
@@ -989,7 +1218,7 @@ tab_m1, tab_m2, tab_m3, tab_m4, tab_m5, tab_m6, tab_m7, tab_m8 = st.tabs(
         "🏥 M4: DUYỆT ĐƠN NỘI TRÚ",
         "🗣️ M5: TƯ VẤN NGOẠI TRÚ",
         "🩺 M6: HỘI CHẨN",
-        "⚖️ M7: THAM VẤN",
+        "⚖️ M7: CHỈNH LIỀU",
         "🏆 M8: TỔNG HỢP KPI",
     ]
 )
@@ -1007,6 +1236,7 @@ with tab_m1:
         unsafe_allow_html=True,
     )
 
+    dept_options = list(dict.fromkeys(CLINICAL_DEPARTMENTS + all_depts_in_use))
     m1_cols = [
         "id", "name", "department", "assigned_task",
         "target_hsba", "target_rx_out", "target_rx_in",
@@ -1022,7 +1252,7 @@ with tab_m1:
             "id": st.column_config.TextColumn("Mã", disabled=True, width="small"),
             "name": st.column_config.TextColumn("Họ và tên Dược sĩ", width="medium"),
             "department": st.column_config.SelectboxColumn(
-                "Khoa Lâm sàng Phụ trách", options=CLINICAL_DEPARTMENTS, width="medium"
+                "Khoa Lâm sàng Phụ trách", options=dept_options, width="medium"
             ),
             "assigned_task": st.column_config.TextColumn("Nhiệm vụ chuyên môn giao", width="large"),
             "target_hsba": st.column_config.NumberColumn("CT Bệnh án", min_value=0, max_value=2000, step=5),
@@ -1041,7 +1271,7 @@ with tab_m1:
                 "Điểm Nhiệm vụ (%)", min_value=0.0, max_value=120.0, step=1.0, format="%.1f%%"
             ),
         },
-        use_container_width=True,
+        width="stretch",
         hide_index=True,
         num_rows="fixed",
         key=f"ed_m1_{st.session_state.editor_ver}",
@@ -1106,7 +1336,7 @@ with tab_m2:
                 "Điểm M2", min_value=0, max_value=float(cfg["max_score_cap"]), format="%.1f đ"
             ),
         },
-        use_container_width=True,
+        width="stretch",
         hide_index=True,
         key=f"ed_m2_{st.session_state.editor_ver}",
         on_change=make_atomic_callback(
@@ -1122,7 +1352,7 @@ with tab_m2:
         T2: <b>{int(df_m2_view['hsba_t2'].sum()):,}</b> • T3: <b>{int(df_m2_view['hsba_t3'].sum()):,}</b> •
         T4: <b>{int(df_m2_view['hsba_t4'].sum()):,}</b> • T5: <b>{int(df_m2_view['hsba_t5'].sum()):,}</b> •
         T6: <b>{int(df_m2_view['hsba_t6'].sum()):,}</b> &nbsp;|&nbsp;
-        Điểm TB M2: <b>{df_m2_view['score_m2_hsba'].mean():.1f} đ</b>
+        Điểm TB M2 (có giao CT): <b>{safe_module_mean(df_m2_view, 'score_m2_hsba', 'target_hsba'):.1f} đ</b>
         </div>""",
         unsafe_allow_html=True,
     )
@@ -1167,7 +1397,7 @@ with tab_m3:
                 "Điểm M3", min_value=0, max_value=float(cfg["max_score_cap"]), format="%.1f đ"
             ),
         },
-        use_container_width=True,
+        width="stretch",
         hide_index=True,
         key=f"ed_m3_{st.session_state.editor_ver}",
         on_change=make_atomic_callback(
@@ -1183,7 +1413,7 @@ with tab_m3:
         T2: <b>{int(df_m3_view['rx_out_t2'].sum()):,}</b> • T3: <b>{int(df_m3_view['rx_out_t3'].sum()):,}</b> •
         T4: <b>{int(df_m3_view['rx_out_t4'].sum()):,}</b> • T5: <b>{int(df_m3_view['rx_out_t5'].sum()):,}</b> •
         T6: <b>{int(df_m3_view['rx_out_t6'].sum()):,}</b> &nbsp;|&nbsp;
-        Điểm TB M3: <b>{df_m3_view['score_m3_rx_out'].mean():.1f} đ</b>
+        Điểm TB M3 (có giao CT): <b>{safe_module_mean(df_m3_view, 'score_m3_rx_out', 'target_rx_out'):.1f} đ</b>
         </div>""",
         unsafe_allow_html=True,
     )
@@ -1228,7 +1458,7 @@ with tab_m4:
                 "Điểm M4", min_value=0, max_value=float(cfg["max_score_cap"]), format="%.1f đ"
             ),
         },
-        use_container_width=True,
+        width="stretch",
         hide_index=True,
         key=f"ed_m4_{st.session_state.editor_ver}",
         on_change=make_atomic_callback(
@@ -1244,7 +1474,7 @@ with tab_m4:
         T2: <b>{int(df_m4_view['rx_in_t2'].sum()):,}</b> • T3: <b>{int(df_m4_view['rx_in_t3'].sum()):,}</b> •
         T4: <b>{int(df_m4_view['rx_in_t4'].sum()):,}</b> • T5: <b>{int(df_m4_view['rx_in_t5'].sum()):,}</b> •
         T6: <b>{int(df_m4_view['rx_in_t6'].sum()):,}</b> &nbsp;|&nbsp;
-        Điểm TB M4: <b>{df_m4_view['score_m4_rx_in'].mean():.1f} đ</b>
+        Điểm TB M4 (có giao CT): <b>{safe_module_mean(df_m4_view, 'score_m4_rx_in', 'target_rx_in'):.1f} đ</b>
         </div>""",
         unsafe_allow_html=True,
     )
@@ -1290,7 +1520,7 @@ with tab_m5:
                 "Điểm M5", min_value=0, max_value=float(cfg["max_score_cap"]), format="%.1f đ"
             ),
         },
-        use_container_width=True,
+        width="stretch",
         hide_index=True,
         key=f"ed_m5_{st.session_state.editor_ver}",
         on_change=make_atomic_callback(
@@ -1306,7 +1536,7 @@ with tab_m5:
         T2: <b>{int(df_m5_view['coun_out_t2'].sum()):,}</b> • T3: <b>{int(df_m5_view['coun_out_t3'].sum()):,}</b> •
         T4: <b>{int(df_m5_view['coun_out_t4'].sum()):,}</b> • T5: <b>{int(df_m5_view['coun_out_t5'].sum()):,}</b> •
         T6: <b>{int(df_m5_view['coun_out_t6'].sum()):,}</b> &nbsp;|&nbsp;
-        Điểm TB M5: <b>{df_m5_view['score_m5_counsel'].mean():.1f} đ</b>
+        Điểm TB M5 (có giao CT): <b>{safe_module_mean(df_m5_view, 'score_m5_counsel', 'target_counsel_out'):.1f} đ</b>
         </div>""",
         unsafe_allow_html=True,
     )
@@ -1353,7 +1583,7 @@ with tab_m6:
                 "Điểm M6", min_value=0, max_value=float(cfg["max_score_cap"]), format="%.1f đ"
             ),
         },
-        use_container_width=True,
+        width="stretch",
         hide_index=True,
         key=f"ed_m6_{st.session_state.editor_ver}",
         on_change=make_atomic_callback(
@@ -1367,8 +1597,8 @@ with tab_m6:
     st.markdown(
         f"""<div class="excel-summary-bar">
         📊 <b>Tổng cộng M6 (Hội chẩn):</b> Thực hiện: <b>{int(df_m6_view['done_consult'].sum()):,}/{int(df_m6_view['target_consult'].sum()):,}</b> &nbsp;|&nbsp;
-        BS đồng thuận TB: <b>{df_m6_view['doctor_consensus_pct'].mean():.1f}%</b> &nbsp;|&nbsp;
-        Điểm TB M6: <b>{df_m6_view['score_m6_consult'].mean():.1f} đ</b>
+        BS đồng thuận TB: <b>{safe_mean(df_m6_view['doctor_consensus_pct']):.1f}%</b> &nbsp;|&nbsp;
+        Điểm TB M6 (có giao CT): <b>{safe_module_mean(df_m6_view, 'score_m6_consult', 'target_consult'):.1f} đ</b>
         </div>""",
         unsafe_allow_html=True,
     )
@@ -1415,7 +1645,7 @@ with tab_m7:
                 "Điểm M7", min_value=0, max_value=float(cfg["max_score_cap"]), format="%.1f đ"
             ),
         },
-        use_container_width=True,
+        width="stretch",
         hide_index=True,
         key=f"ed_m7_{st.session_state.editor_ver}",
         on_change=make_atomic_callback(
@@ -1429,8 +1659,8 @@ with tab_m7:
     st.markdown(
         f"""<div class="excel-summary-bar">
         📊 <b>Tổng cộng M7 (Chỉnh liều):</b> Thực hiện: <b>{int(df_m7_view['done_dose'].sum()):,}/{int(df_m7_view['target_dose'].sum()):,}</b> &nbsp;|&nbsp;
-        Tỷ lệ thành công TB: <b>{df_m7_view['intervention_success_pct'].mean():.1f}%</b> &nbsp;|&nbsp;
-        Điểm TB M7: <b>{df_m7_view['score_m7_dose'].mean():.1f} đ</b>
+        Tỷ lệ thành công TB: <b>{safe_mean(df_m7_view['intervention_success_pct']):.1f}%</b> &nbsp;|&nbsp;
+        Điểm TB M7 (có giao CT): <b>{safe_module_mean(df_m7_view, 'score_m7_dose', 'target_dose'):.1f} đ</b>
         </div>""",
         unsafe_allow_html=True,
     )
@@ -1489,7 +1719,7 @@ with tab_m8:
             ),
             "kpi_rank": "Xếp loại",
         },
-        use_container_width=True,
+        width="stretch",
         hide_index=True,
     )
 
@@ -1498,7 +1728,7 @@ with tab_m8:
         st.markdown('<div class="mod-title">📈 Biểu đồ Tổng Điểm KPI theo Dược sĩ</div>', unsafe_allow_html=True)
         chart_df = df_kpi_sorted.set_index("name")[
             ["kpi_total", "score_m2_hsba", "score_m3_rx_out", "score_m4_rx_in", "score_m5_counsel"]
-        ]
+        ].fillna(0.0)
         chart_df.columns = ["Tổng KPI", "M2: Bệnh án", "M3: Đơn Ngoại", "M4: Đơn Nội", "M5: Tư vấn Ngoại"]
         st.bar_chart(chart_df, height=380)
 
