@@ -1,6 +1,6 @@
 {
   "app_version": "v6.0_persistent_split_rx_daily_counsel",
-  "updated_at": "2026-12-18 07:24:03",
+  "updated_at": "2026-12-18 07:24:05",
   "config": {
     "max_score_cap": 100.0,
     "ignore_zero_targets": true,
@@ -361,7 +361,7 @@
       "rx_in_t6": 0,
       "coun_out_t2": 120,
       "coun_out_t3": 120,
-      "coun_out_t4": 115,
+      "coun_out_t4": 105,
       "coun_out_t5": 110,
       "coun_out_t6": 120,
       "consult_t2": 0,
